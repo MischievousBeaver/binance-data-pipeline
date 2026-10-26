@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 exploration/exploration_results/
 exploration/exploration.py
+
+.vscode/settings.json
