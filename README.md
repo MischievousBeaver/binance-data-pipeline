@@ -43,7 +43,7 @@ A streaming and batch data pipeline for real-time cryptocurrency trading as well
 
 ---
 
-![Alt Text](Architecture.drawio.png)
+![Architecture](docs/Architecture.drawio.png)
 
 # Data Sources and Data Dictionary
 
