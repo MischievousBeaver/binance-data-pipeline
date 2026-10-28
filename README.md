@@ -61,28 +61,63 @@ Sources:
 
 Klines Raw Table Data Dictionary
 
-| Ordinal Number | Column Name            | Meaning                                                                                | Data Type     | Unit        | Example                 |
-| -------------- | ---------------------- | -------------------------------------------------------------------------------------- | ------------- | ----------- | ----------------------- |
-| 1              | open_time              | Recorded time when a trade is opened                                                   | DATETIME      | DATETIME    | `2026-10-26 12:00:00` |
-| 2              | open                   | First traded price within the window                                                   | DECIMAL(24,8) | USDT to BTC | `80416.00`            |
-| 3              | high                   | Highest traded price within the window                                                 | DECIMAL(24,8) | USDT to BTC | `80416.00`            |
-| 4              | low                    | Lowest traded price within the window                                                  | DECIMAL(24,8) | USDT to BTC | `80313.50`            |
-| 5              | close                  | Last traded price within the window                                                    | DECIMAL(24,8) | USDT to BTC | `80325.74`            |
-| 6              | volume                 | Total quantity of asset traded                                                         | DECIMAL(24,8) | BTC         | `58.21968`            |
-| 7              | close_time             | Recorded time when a trade is close                                                    | DATETIME      | DATETIME    | `12:04:59.999`        |
-| 8              | quote_volume           | Total trade volume: Sum of price multiplied by sum of quantity                         | DECIMAL(24,8) | USDT        | `4.678503e+06`        |
-| 9              | trade_count            | Number of executed trades in a time window                                             | Integer       | Integer     | `11069`               |
-| 10             | taker_buy_base_volume  | Base-asset quantity traded where the buyer immediately matched an existing sell order. | DECIMAL(24,8) | BTC         | `31.80736`            |
-| 11             | taker_buy_quote_volume | Total quote-asset value of those taker-buy trades.                                     | DECIMAL(24,8) | USDT        | `2.555804e+06`        |
-| 12             | symbol                 | The symbol representing a cryptocurrency on the market                                 | String        | String      | `BTCUSDT`             |
-| 13             | interval               | Duration of the trading window summarized by each candle.                              | String        | String      | `5m`                  |
+| Ordinal Number | Column Name            | Meaning                                                                                | Data Type     | Unit             | Example                 |
+| -------------- | ---------------------- | -------------------------------------------------------------------------------------- | ------------- | ---------------- | ----------------------- |
+| 1              | open_time              | Recorded time when a trade is opened                                                   | TIMESTAMPTZ   | UTC Timestamp    | `2026-10-26 12:00:00` |
+| 2              | open                   | First traded price within the window                                                   | NUMERIC(24,8) | USDT to BTC      | `80416.00`            |
+| 3              | high                   | Highest traded price within the window                                                 | NUMERIC(24,8) | USDT to BTC      | `80416.00`            |
+| 4              | low                    | Lowest traded price within the window                                                  | NUMERIC(24,8) | USDT to BTC      | `80313.50`            |
+| 5              | close                  | Last traded price within the window                                                    | NUMERIC(24,8) | USDT to BTC      | `80325.74`            |
+| 6              | volume                 | Total quantity of asset traded                                                         | NUMERIC(24,8) | BTC              | `58.21968`            |
+| 7              | close_time             | Recorded time when a trade is close                                                    | TIMESTAMPTZ   | UTC Timestamp    | `12:04:59.999`        |
+| 8              | quote_volume           | Total trade volume: Sum of price multiplied by sum of quantity                         | NUMERIC(24,8) | USDT             | `4.678503e+06`        |
+| 9              | trade_count            | Number of executed trades in a time window                                             | BIGINT        | Trades           | `11069`               |
+| 10             | taker_buy_base_volume  | Base-asset quantity traded where the buyer immediately matched an existing sell order. | DECIMAL(24,8) | BTC              | `31.80736`            |
+| 11             | taker_buy_quote_volume | Total quote-asset value of those taker-buy trades.                                     | DECIMAL(24,8) | USDT             | `2.555804e+06`        |
+| 12             | symbol                 | The symbol representing a cryptocurrency on the market                                 | TEXT          | None             | `BTCUSDT`             |
+| 13             | interval               | Duration of the trading window summarized by each candle.                              | TEXT          | Encoded duration | `5m`                  |
 
 Funding Raw Table Data Dictionary
 
 | Ordinal Number | Column Name | Meaning                                                                                                               | Data Type       | Unit            | Example       |
 | -------------- | ----------- | --------------------------------------------------------------------------------------------------------------------- | --------------- | --------------- | ------------- |
-| 1              | symbol      | The symbol representing a cryptocurrency on the market                                                                | String          | String          | `BTCUSDT`   |
-| 2              | fundingTime | Timestamp of the funding settlement, expressed as Unix milliseconds.                                                  | DATETIME        | DATETIME        | `179280000` |
-| 3              | fundingRate | Funding rate for that event, expressed as a decimal.                                                                  | DECIMAL(24, 12) | DECIMAL(24, 12) | `0.0003939` |
-| 4              | markPrice   | Mark price associated with that funding event. This is a reference price used for valuing futures positions.          | DECIMAL(24, 12) | DECIMAL(24, 12) | `81160.00`  |
-| 5              | rareType    | Category of funding: `Regular` for normal funding; `Special` for additional funding generated by stock dividends. | String          | String          | `Regular`   |
+| 1              | symbol      | The symbol representing a cryptocurrency on the market                                                                | TEXT            | None            | `BTCUSDT`   |
+| 2              | fundingTime | Timestamp of the funding settlement, expressed as Unix milliseconds.                                                  | DATETIME        | UTC TIMESTAMP   | `179280000` |
+| 3              | fundingRate | Funding rate for that event, expressed as a decimal.                                                                  | NUMERIC(24, 12) | NUMERIC(24, 12) | `0.0003939` |
+| 4              | markPrice   | Mark price associated with that funding event. This is a reference price used for valuing futures positions.          | NUMERIC(24, 12) | NUMERIC(24, 12) | `81160.00`  |
+| 5              | rareType    | Category of funding: `Regular` for normal funding; `Special` for additional funding generated by stock dividends. | TEXT            | None            | `Regular`   |
+
+Funding Raw Table Data Dictionary
+
+| Ordinal Numbers | Column name                     | Meaning                                                                                | Data Type | Unit           | Example                                                                                         |
+| --------------- | ------------------------------- | -------------------------------------------------------------------------------------- | --------- | -------------- | ----------------------------------------------------------------------------------------------- |
+| 1               | symbol                          | The symbol representing a cryptocurrency on the market                                 | TEXT      | None           | `BTCUSDT`                                                                                     |
+| 2               | status                          | Trading status                                                                         | TEXT      | None           | `BREAK`                                                                                       |
+| 3               | baseAsset                       | Asset being bought or sold                                                             | TEXT      | None           | `BTC`                                                                                         |
+| 4               | baseAssetPrecision              | Number of decimal places supported for the base asset.                                 | INTEGER   | Decimal places | `8`                                                                                           |
+| 5               | quoteAsset                      | Asset used to quote prices                                                             | TEXT      | None           | `USDT`                                                                                        |
+| 6               | quotePrecision                  | Legacy quote precision field, marked for future removal                                | INTEGER   | Decimal places | `8`                                                                                           |
+| 7               | quoteAssetPrecision             | Supported decimal places for the quote asset                                           | INTEGER   | Decimal places | `8`                                                                                           |
+| 8               | quoteCommisionPrecision         | Decimal places used for base-asset commission calculations                             | INTEGER   | Decimal places | `8`                                                                                           |
+| 9               | quoteCommisionomPrecision       | Decimal places used for quote-asset commission calculations                            | INTEGER   | Decimal places | `8`                                                                                           |
+| 10              | orderTypes                      | List of supported order types                                                          | JSONB     | None           | `["LIMIT", "MARKET"]`                                                                         |
+| 11              | icebergAllowed                  | Whether orders can display only part of their total quantity                           | BOOLEAN   | None           | `true`                                                                                        |
+| 12              | ocoAllowed                      | Whether One-Cancels-the-Other order pairs are supported                                | BOOLEAN   | None           | `true`                                                                                        |
+| 13              | otoAllowed                      | Whether One-Triggers-the-Other order pairs are supported                               | BOOLEAN   | None           | `true`                                                                                        |
+| 14              | opoAllowed                      | Whether One-Place-the-Other                                                            | BOOLEAN   | None           | `true`                                                                                        |
+| 15              | quoteOrderQtyMarketAllowed      | Whether market orders can specify the quote-asset amount to spend or receive           | BOOLEAN   | None           | `true`                                                                                        |
+| 16              | allowTrailingStop               | Whether trailing-stop orders are supported                                             | BOOLEAN   | None           | `true`                                                                                        |
+| 17              | cancelReplaceAllowed            | Whether combined cancel-and-replace requests are supported                             | BOOLEAN   | None           | `true`                                                                                        |
+| 18              | amendAllowed                    | Whether order quantity can be reduced while keeping queue priority                     | BOOLEAN   | None           | `true`                                                                                        |
+| 19              | pegInstructionsAllowed          | Whether orders can derive their price from an order-book reference                     | BOOLEAN   | None           | `true`                                                                                        |
+| 20              | isSpotTradingAllowed            | Whether the pair permits Spot trading                                                  | BOOLEAN   | None           | `true`                                                                                        |
+| 21              | isMarginTradingAllowed          | Whether the pair permits Margin trading                                               | BOOLEAN   | None           | `true`                                                                                        |
+| 22              | filters                         | Trading constraints, including price and quantity increments                           | JSONB     | None           | `[{"filterType":"PRICE_FILTER","minPrice":"0.01","maxPrice":"1000000.00","tickSize":"0.01"}]` |
+| 23              | permissions                     | Legacy list of symbol permissions; may be empty                                        | JSONB     | None           | `[]`                                                                                          |
+| 24              | permissionsSets                 | Nested account-permission requirements for trading the pair                            | JSONB     | None           | [["SPOT","MARGIN"]]                                                                                                |
+| 25              | defaultSelfTradePreventionMode  | Default behavior when an order could match the account’s or trade group’s own orders | TEXT      | None           | `EXPIRE_MAKER`                                                                                |
+| 26              | allowedSelfTradePreventionModes | List of supported self-trade prevention modes                                          | JSONB     | None           | `["NONE","EXPIRE_TAKER","EXPIRE_MAKER","EXPIRE_BOTH"]`                                        |
+
+# Schema Explanation
+
+---
