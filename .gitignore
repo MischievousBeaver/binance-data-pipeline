@@ -6,3 +6,17 @@ exploration/exploration_results/
 exploration/exploration.py
 
 .vscode/settings.json
+
+data/
+
+# GCP service account key (never commit this)
+secrets/
+
+# Airflow runtime logs
+airflow/logs/
+
+# dbt build output
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml

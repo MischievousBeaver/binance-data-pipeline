@@ -1,0 +1,36 @@
+name: binance_dbt
+version: "1.0.0"
+config-version: 2
+profile: binance_dbt
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Funding above this per 8h (either sign) counts as "extreme" crowding. 0.0005 = 0.05%.
+  extreme_funding_rate: 0.0005
+  # Crypto trades every day, so annualise with 365, not 252 trading days.
+  annualization_days: 365
+
+models:
+  binance_dbt:
+    staging:
+      +materialized: view
+      +schema: binance_warehouse      # stg_* views live next to the warehouse tables
+    warehouse:
+      +materialized: table
+      +schema: binance_warehouse
+    marts:
+      +materialized: table
+      +schema: binance_marts
+
+seeds:
+  binance_dbt:
+    +schema: binance_warehouse
+
+data_tests:
+  binance_dbt:
+    +store_failures: false

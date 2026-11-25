@@ -1,0 +1,88 @@
+version: 2
+
+models:
+  - name: dim_instrument
+    description: One row per instrument (market + symbol). Futures rows link to their spot twin.
+    columns:
+      - name: instrument_key
+        data_tests: [unique, not_null]
+      - name: market
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['spot', 'futures']
+      - name: spot_instrument_key
+        description: Futures only. The spot instrument with the same base and quote asset.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_instrument')
+                field: instrument_key
+      - name: contract_multiplier
+        data_tests: [not_null]
+
+  - name: dim_instrument_config
+    description: SCD Type 2 config history per spot symbol. Join on instrument_key and valid_from <= t < valid_to.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "valid_to is null or valid_to > valid_from"
+    columns:
+      - name: instrument_config_key
+        data_tests: [unique, not_null]
+      - name: instrument_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_instrument')
+                field: instrument_key
+          - unique:
+              config:
+                where: "is_current"          # exactly one current version per instrument
+
+  - name: fact_candle
+    description: One row per instrument, interval and open_time. Closed candles only.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "high_price >= low_price and low_price > 0"
+      - expression_is_true:
+          arguments:
+            expression: "taker_buy_base_volume <= base_volume"
+    columns:
+      - name: candle_key
+        data_tests: [unique, not_null]
+      - name: instrument_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_instrument')
+                field: instrument_key
+      - name: instrument_config_key
+        description: Null only for symbols with no exchangeInfo yet.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_instrument_config')
+                field: instrument_config_key
+      - name: interval_code
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('interval_reference')
+                field: interval_code
+
+  - name: fact_funding
+    description: One row per futures instrument and funding event (normally every 8h).
+    columns:
+      - name: funding_key
+        data_tests: [unique, not_null]
+      - name: instrument_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_instrument')
+                field: instrument_key

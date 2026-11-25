@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: mart_daily_returns
+    description: Daily returns, range and buy pressure per spot coin. Returns are NULL after a missing day.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['instrument_key', 'trade_date']
+    columns:
+      - name: simple_return
+        description: close / previous close - 1
+      - name: log_return
+        description: ln(close / previous close). Adds up across days, used for volatility.
+      - name: buy_pressure
+        description: Taker buy quote volume / quote volume. Above 0.5 = aggressive buying.
+
+  - name: mart_volatility
+    description: Rolling annualised volatility (sqrt 365), 30d correlation with BTC, intraday realised vol from 1h candles.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['instrument_key', 'trade_date']
+      - expression_is_true:
+          arguments:
+            expression: "volatility_30d_ann is null or volatility_30d_ann >= 0"
+      - expression_is_true:
+          arguments:
+            expression: "correlation_btc_30d is null or (correlation_btc_30d between -1.000001 and 1.000001)"
+
+  - name: mart_trend
+    description: Moving averages (7, 30, 200), 30d high/low and drawdown from the running peak.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['instrument_key', 'trade_date']
+      - expression_is_true:
+          arguments:
+            expression: "drawdown_from_peak <= 0.000001"
+
+  - name: mart_funding_vs_price
+    description: Daily funding per futures coin with its regime, joined to the same day's spot return.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['futures_instrument_key', 'trade_date']
+    columns:
+      - name: funding_regime
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['extreme_long', 'extreme_short', 'longs_pay', 'shorts_pay', 'neutral']
+
+  - name: mart_market_overview
+    description: Market breadth, average return and BTC's share of volume, per day.
+    columns:
+      - name: trade_date
+        data_tests: [unique, not_null]

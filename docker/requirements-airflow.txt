@@ -1,0 +1,10 @@
+# What src/batch_pipeline imports (Airflow itself comes from the base image)
+pandas
+numpy
+psycopg2-binary
+python-dotenv
+requests
+pyspark==4.3.0
+pyarrow
+google-cloud-bigquery
+google-cloud-storage

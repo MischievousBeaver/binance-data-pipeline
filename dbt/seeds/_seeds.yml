@@ -1,0 +1,7 @@
+version: 2
+seeds:
+  - name: interval_reference
+    description: One row per kline interval. periods_per_year lets marts annualise without hardcoding (crypto trades 365 days a year).
+    columns:
+      - name: interval_code
+        data_tests: [unique, not_null]

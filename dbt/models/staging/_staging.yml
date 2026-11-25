@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: stg_klines
+    description: Deduped candles, columns renamed for the warehouse (interval -> interval_code, prices suffixed _price).
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "high_price >= low_price"
+    columns:
+      - name: interval_code
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['1m', '30m', '1h', '1d', '1w', '1M']
+      - name: market
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['spot']
+      - name: open_time
+        data_tests: [not_null]
+
+  - name: stg_funding_rates
+    description: Deduped futures funding events.
+    columns:
+      - name: market
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['futures']
+      - name: funding_time
+        data_tests: [not_null]
+      - name: funding_rate
+        data_tests: [not_null]
+
+  - name: stg_exchange_info
+    description: Deduped config change log, one row per symbol per config version.
+    columns:
+      - name: row_hash
+        data_tests: [not_null]

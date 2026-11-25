@@ -1,0 +1,24 @@
+version: 2
+
+sources:
+  - name: binance_staging
+    description: >
+      Copies of the Postgres staging tables, appended by the Python export
+      (run_export_to_bigquery). Appends can repeat rows (at-least-once), so stg models dedupe.
+    schema: "{{ env_var('BQ_STAGING_DATASET', 'binance_staging') }}"
+    loaded_at_field: staged_at
+    config:
+      freshness:                      # the DAG runs daily
+        warn_after: {count: 26, period: hour}
+        error_after: {count: 50, period: hour}
+    tables:
+      - name: klines
+        description: Closed candles per market, symbol, interval and open_time.
+      - name: funding_rates
+        description: Futures funding events, every 8 hours per symbol.
+      - name: exchange_info
+        description: >
+          Spot symbol configuration. A row is only staged when its row_hash changes,
+          so this table is a change log of each symbol's config.
+        config:
+          freshness: null             # only changes when Binance changes a symbol

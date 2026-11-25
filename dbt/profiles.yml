@@ -1,0 +1,15 @@
+# Copy to ~/.dbt/profiles.yml (or set DBT_PROFILES_DIR to this folder and rename it).
+# Reads the same .env values as the Python pipeline: run `set -a; source .env; set +a` first.
+binance_dbt:
+  target: bigquery
+  outputs:
+    bigquery:
+      type: bigquery
+      method: service-account
+      keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"
+      project: "{{ env_var('GCP_PROJECT_ID') }}"
+      dataset: binance_warehouse          # default dataset; models pick theirs in dbt_project.yml
+      location: "{{ env_var('BQ_LOCATION', 'asia-southeast1') }}"
+      threads: 4
+      job_execution_timeout_seconds: 600
+      priority: interactive
