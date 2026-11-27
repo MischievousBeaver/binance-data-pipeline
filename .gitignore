@@ -1,22 +1,31 @@
+# Python
 .venv/
-.env
 __pycache__/
 *.pyc
-exploration/exploration_results/
-exploration/exploration.py
 
+# Secrets and local settings (.env.example IS committed)
+.env
+.env.*
+!.env.example
+secrets/
 .vscode/settings.json
 
+# Local data: landing CSVs, Parquet, Spark checkpoints, export temp files
 data/
 
-# GCP service account key (never commit this)
-secrets/
-
-# Airflow runtime logs
+# Airflow runtime files (airflow.cfg is regenerated on start and can hold generated secrets)
 airflow/logs/
+airflow/config/airflow.cfg
 
 # dbt build output
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
 dbt/.user.yml
+
+# Logs
+*.log
+
+# Personal exploration
+exploration/exploration_results/
+exploration/exploration.py

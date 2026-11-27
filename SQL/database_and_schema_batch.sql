@@ -1,10 +1,27 @@
 -- ==================================================
+-- BATCH PIPELINE: PostgreSQL schemas (operational layer)
+-- ==================================================
+-- PostgreSQL holds the operational layers only:
+--   raw        -> API responses as received, append-only
+--   staging    -> typed, validated, deduplicated rows
+--   quarantine -> rows that failed validation, with the reason
+--   audit      -> one row per pipeline run, with record counts
+--
+-- There is NO warehouse layer here. The warehouse (dimensions, SCD2, facts) and
+-- the marts are built by dbt in AWS Athena:
+--   staging --(export_to_lake)--> S3 Parquet --> Athena binance_staging
+--           --(dbt)--> binance_warehouse --> binance_marts
+-- See dbt/models/ for those tables.
+--
+-- Run order: this file, then audit_records_skipped.sql, then export_watermarks.sql.
+-- The stream tables are in database_and_schema_stream.sql.
+
+-- ==================================================
 -- 1. SCHEMAS
 -- ==================================================
 
 CREATE SCHEMA IF NOT EXISTS raw;
 CREATE SCHEMA IF NOT EXISTS staging;
-CREATE SCHEMA IF NOT EXISTS warehouse;
 CREATE SCHEMA IF NOT EXISTS audit;
 CREATE SCHEMA IF NOT EXISTS quarantine;
 
@@ -234,121 +251,3 @@ CREATE TABLE IF NOT EXISTS staging.klines (
         AND taker_buy_quote_volume <= quote_volume
     )
 );
-
--- ==================================================
--- 6. WAREHOUSE TABLES
--- ==================================================
-
--- ========== DIMENSIONS ==========
-
-CREATE TABLE IF NOT EXISTS warehouse.dim_asset (
-    asset_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    asset_code TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE IF NOT EXISTS warehouse.dim_interval (
-    interval_id SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    interval_code TEXT NOT NULL UNIQUE
-);
-
-CREATE TABLE IF NOT EXISTS warehouse.dim_instrument (
-    instrument_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    market TEXT NOT NULL,
-    symbol TEXT NOT NULL,
-    base_asset_id BIGINT REFERENCES warehouse.dim_asset(asset_id),
-    quote_asset_id BIGINT REFERENCES warehouse.dim_asset(asset_id),
-    first_seen_at TIMESTAMPTZ NOT NULL,
-    run_id UUID REFERENCES audit.pipeline_runs(run_id),
-
-    CONSTRAINT instrument_market_check CHECK (market IN ('spot', 'futures')),
-    UNIQUE (market, symbol)
-);
-
-CREATE TABLE IF NOT EXISTS warehouse.dim_instrument_config (
-    config_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    instrument_id BIGINT NOT NULL REFERENCES warehouse.dim_instrument(instrument_id),
-
-    status TEXT NOT NULL,
-    base_asset_precision INTEGER,
-    quote_asset_precision INTEGER,
-    is_spot_trading_allowed BOOLEAN,
-    is_margin_trading_allowed BOOLEAN,
-    tick_size NUMERIC(38,18),
-    step_size NUMERIC(38,18),
-    min_notional NUMERIC(38,18),
-
-    row_hash CHAR(64) NOT NULL,
-    valid_from TIMESTAMPTZ NOT NULL,
-    valid_to TIMESTAMPTZ NOT NULL DEFAULT 'infinity',
-    is_current BOOLEAN NOT NULL DEFAULT TRUE,
-    run_id UUID REFERENCES audit.pipeline_runs(run_id),
-
-    CONSTRAINT config_range_check CHECK (valid_to > valid_from),
-    CONSTRAINT config_precision_check CHECK (
-        base_asset_precision >= 0 AND quote_asset_precision >= 0
-    ),
-    CONSTRAINT config_filter_check CHECK (
-        tick_size >= 0 AND step_size >= 0 AND min_notional >= 0
-    )
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS one_current_config_per_instrument
-    ON warehouse.dim_instrument_config (instrument_id)
-    WHERE is_current;
-
--- ========== FACTS ==========
-
-CREATE TABLE IF NOT EXISTS warehouse.fact_candle (
-    instrument_id BIGINT NOT NULL REFERENCES warehouse.dim_instrument(instrument_id),
-    interval_id SMALLINT NOT NULL REFERENCES warehouse.dim_interval(interval_id),
-    open_time TIMESTAMPTZ NOT NULL,
-    close_time TIMESTAMPTZ NOT NULL,
-
-    open NUMERIC(38,18) NOT NULL,
-    high NUMERIC(38,18) NOT NULL,
-    low NUMERIC(38,18) NOT NULL,
-    close NUMERIC(38,18) NOT NULL,
-    volume NUMERIC(38,18) NOT NULL,
-    quote_volume NUMERIC(38,18) NOT NULL,
-    trade_count BIGINT NOT NULL,
-    taker_buy_base_volume NUMERIC(38,18) NOT NULL,
-    taker_buy_quote_volume NUMERIC(38,18) NOT NULL,
-
-    run_id UUID REFERENCES audit.pipeline_runs(run_id),
-    loaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    PRIMARY KEY (instrument_id, interval_id, open_time),
-
-    CONSTRAINT candle_time_check CHECK (close_time > open_time),
-    CONSTRAINT candle_positive_prices_check CHECK (
-        open > 0 AND high > 0 AND low > 0 AND close > 0
-    ),
-    CONSTRAINT candle_price_range_check CHECK (
-        low <= open AND open <= high AND low <= close AND close <= high
-    ),
-    CONSTRAINT candle_nonnegative_check CHECK (
-        volume >= 0 AND quote_volume >= 0 AND trade_count >= 0
-        AND taker_buy_base_volume >= 0 AND taker_buy_quote_volume >= 0
-    ),
-    CONSTRAINT candle_taker_volume_check CHECK (
-        taker_buy_base_volume <= volume AND taker_buy_quote_volume <= quote_volume
-    )
-);
-
-CREATE TABLE IF NOT EXISTS warehouse.fact_funding (
-    instrument_id BIGINT NOT NULL REFERENCES warehouse.dim_instrument(instrument_id),
-    funding_time TIMESTAMPTZ NOT NULL,
-    rate_type TEXT NOT NULL,
-    funding_rate NUMERIC(38,18) NOT NULL,
-    mark_price NUMERIC(38,18),
-
-    run_id UUID REFERENCES audit.pipeline_runs(run_id),
-    loaded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    PRIMARY KEY (instrument_id, funding_time, rate_type),
-    CONSTRAINT funding_mark_price_check CHECK (mark_price > 0)
-);
-
-INSERT INTO warehouse.dim_interval (interval_code)
-VALUES ('1m'), ('30m'), ('1h'), ('1d'), ('1w'), ('1M')
-ON CONFLICT (interval_code) DO NOTHING;

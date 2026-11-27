@@ -33,6 +33,8 @@ time.tzset()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+# py4j logs every Spark -> Python callback at INFO (several lines every 10 seconds): keep it quiet
+logging.getLogger("py4j").setLevel(logging.WARNING)
 
 # ---------- Kafka ----------
 # From WSL: localhost:9094 (the EXTERNAL listener). Inside docker compose: kafka:9092.
