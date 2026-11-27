@@ -37,6 +37,7 @@ x-airflow-common:
     AIRFLOW_CONFIG: '/opt/airflow/config/airflow.cfg'
     # --- pipeline inside the containers (these win over the same names in .env) ---
     PYTHONPATH: /opt/airflow                              # so `import src.batch_pipeline...` works
+    POSTGRES_HOST: host.docker.internal
     PIPELINE_DATA_DIR: /opt/airflow/data
     SPARK_DRIVER_MEMORY: 2g
     DBT_PROFILES_DIR: /opt/airflow/dbt

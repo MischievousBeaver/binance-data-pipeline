@@ -4,6 +4,5 @@ numpy
 psycopg2-binary
 python-dotenv
 requests
-pyspark==4.3.0
 pyarrow
 boto3

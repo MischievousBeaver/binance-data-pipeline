@@ -1,0 +1,8 @@
+# Stream pipeline (producer + Spark processor)
+pyspark==4.3.0
+confluent-kafka
+websockets
+psycopg2-binary
+boto3
+pyarrow
+python-dotenv
