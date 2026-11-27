@@ -20,8 +20,13 @@ instruments as (
 
 latest_config as (
     select market, symbol, base_asset, quote_asset
-    from {{ ref('stg_exchange_info') }}
-    qualify row_number() over (partition by market, symbol order by observed_at desc) = 1
+    from (
+        select
+            market, symbol, base_asset, quote_asset,
+            row_number() over (partition by market, symbol order by observed_at desc) as version_rank
+        from {{ ref('stg_exchange_info') }}
+    ) ranked
+    where version_rank = 1
 ),
 
 described as (

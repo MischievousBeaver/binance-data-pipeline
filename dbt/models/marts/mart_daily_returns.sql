@@ -22,10 +22,9 @@ with daily as (
 with_previous as (
     select
         *,
-        lag(close_price) over by_day                                as previous_close,
-        lag(trade_date) over by_day                                 as previous_date
+        lag(close_price) over (partition by instrument_key order by trade_date) as previous_close,
+        lag(trade_date) over (partition by instrument_key order by trade_date)  as previous_date
     from daily
-    window by_day as (partition by instrument_key order by trade_date)
 )
 
 select

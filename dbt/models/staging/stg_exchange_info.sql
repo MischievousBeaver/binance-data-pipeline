@@ -21,8 +21,11 @@ select
     row_hash,
     run_id,
     staged_at
-from source
-qualify row_number() over (
-    partition by market, symbol, observed_at
-    order by staged_at desc
-) = 1
+from (
+    -- Athena (Trino) has no QUALIFY, so number the copies in a subquery
+    select
+        source.*,
+        row_number() over (partition by market, symbol, observed_at order by staged_at desc) as copy_number
+    from source
+) numbered
+where copy_number = 1

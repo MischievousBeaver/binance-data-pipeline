@@ -1,15 +1,16 @@
-# Copy to ~/.dbt/profiles.yml (or set DBT_PROFILES_DIR to this folder and rename it).
-# Reads the same .env values as the Python pipeline: run `set -a; source .env; set +a` first.
+# dbt connection to Athena. Lives in this folder as profiles.yml (DBT_PROFILES_DIR=. or --profiles-dir .).
+# Only reads env vars, no secrets: run `set -a; source ../.env; set +a` first.
+# AWS credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in the environment.
 binance_dbt:
-  target: bigquery
+  target: athena
   outputs:
-    bigquery:
-      type: bigquery
-      method: service-account
-      keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"
-      project: "{{ env_var('GCP_PROJECT_ID') }}"
-      dataset: binance_warehouse          # default dataset; models pick theirs in dbt_project.yml
-      location: "{{ env_var('BQ_LOCATION', 'asia-southeast1') }}"
+    athena:
+      type: athena
+      region_name: "{{ env_var('AWS_DEFAULT_REGION', 'ap-southeast-1') }}"
+      s3_staging_dir: "s3://{{ env_var('S3_BUCKET') }}/athena-results/"   # query results
+      s3_data_dir: "s3://{{ env_var('S3_BUCKET') }}/warehouse/"           # where dbt's tables live
+      database: awsdatacatalog          # the Glue Data Catalog
+      schema: binance_warehouse         # default Glue database; models pick theirs in dbt_project.yml
+      work_group: "{{ env_var('ATHENA_WORKGROUP', 'primary') }}"
       threads: 4
-      job_execution_timeout_seconds: 600
-      priority: interactive
+      num_retries: 2

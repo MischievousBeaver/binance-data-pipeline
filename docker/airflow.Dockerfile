@@ -17,4 +17,4 @@ RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requ
 # dbt in its own virtualenv: its dependencies clash with Airflow's, so it never shares them.
 # The DAG calls /opt/dbt-venv/bin/dbt directly.
 RUN python -m venv /opt/dbt-venv \
- && /opt/dbt-venv/bin/pip install --no-cache-dir dbt-core==1.12.7 dbt-bigquery==1.12.4
+ && /opt/dbt-venv/bin/pip install --no-cache-dir dbt-core==1.12.7 dbt-athena==1.11.2

@@ -6,5 +6,4 @@ python-dotenv
 requests
 pyspark==4.3.0
 pyarrow
-google-cloud-bigquery
-google-cloud-storage
+boto3

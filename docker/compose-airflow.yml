@@ -12,7 +12,7 @@
 #   - fixed the unindented `image:` line (the YAML error), now builds docker/airflow.Dockerfile
 #   - LocalExecutor instead of Celery: no redis, no worker, no flower, a lot less RAM for Spark
 #   - its own metadata DB with its own credentials (it used to borrow the pipeline's POSTGRES_* values)
-#   - mounts src/, dbt/, data/ and secrets/ so tasks can run the pipeline and dbt
+#   - mounts src/, dbt/ and data/ so tasks can run the pipeline and dbt (AWS keys come from .env)
 ---
 x-airflow-common:
   &airflow-common
@@ -21,7 +21,7 @@ x-airflow-common:
     dockerfile: docker/airflow.Dockerfile
   image: binance-airflow:latest
   env_file:
-    - .env                      # pipeline settings: POSTGRES_*, BINANCE_*, GCP_PROJECT_ID, GCS_BUCKET ...
+    - .env                      # pipeline settings: POSTGRES_*, BINANCE_*, AWS_*, S3_BUCKET ...
   environment:
     &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -38,7 +38,6 @@ x-airflow-common:
     # --- pipeline inside the containers (these win over the same names in .env) ---
     PYTHONPATH: /opt/airflow                              # so `import src.batch_pipeline...` works
     PIPELINE_DATA_DIR: /opt/airflow/data
-    GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/secrets/gcp-key.json
     SPARK_DRIVER_MEMORY: 2g
     DBT_PROFILES_DIR: /opt/airflow/dbt
     DBT_TARGET_PATH: /tmp/dbt/target                      # dbt writes here, not into the mounted repo
@@ -52,7 +51,6 @@ x-airflow-common:
     - ./src:/opt/airflow/src
     - ./dbt:/opt/airflow/dbt
     - ./data:/opt/airflow/data
-    - ./secrets:/opt/airflow/secrets:ro                   # put gcp-key.json here (gitignored)
   extra_hosts:
     - "host.docker.internal:host-gateway"
   user: "${AIRFLOW_UID:-50000}:0"

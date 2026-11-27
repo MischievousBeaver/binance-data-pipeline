@@ -5,9 +5,8 @@
         materialized='incremental',
         unique_key='candle_key',
         incremental_strategy=incremental_strategy(),
-        partition_by={'field': 'open_time', 'data_type': 'timestamp', 'granularity': 'month'} if target.type == 'bigquery' else none,
-        cluster_by=['instrument_key', 'interval_code'] if target.type == 'bigquery' else none,
-        on_schema_change='append_new_columns'
+        on_schema_change='append_new_columns',
+        **fact_table_config('open_time', ['instrument_key', 'interval_code'])
     )
 }}
 
@@ -21,8 +20,8 @@ select
     i.instrument_key,
     cfg.instrument_config_key,          -- the config valid WHEN the candle opened, not today's
     c.interval_code,
-    c.open_time,
-    c.close_time,
+    {{ iceberg_ts('c.open_time') }} as open_time,
+    {{ iceberg_ts('c.close_time') }} as close_time,
     c.open_price,
     c.high_price,
     c.low_price,
@@ -33,7 +32,7 @@ select
     c.taker_buy_base_volume,
     c.taker_buy_quote_volume,
     c.run_id,
-    c.staged_at
+    {{ iceberg_ts('c.staged_at') }} as staged_at
 from candles c
 join {{ ref('dim_instrument') }} i
     on i.market = c.market and i.symbol = c.symbol

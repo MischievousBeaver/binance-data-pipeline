@@ -5,11 +5,11 @@ Every day at 00:10 UTC (07:10 Hanoi), right after the daily candle closes:
 
 1. `start_run` opens a row in `audit.pipeline_runs` and passes its id (audit_run_id) to every task
 2. `exchange_info`, `klines`, `funding_rates` run in parallel: Binance -> raw -> staging (incremental)
-3. `export_to_bigquery` sends rows staged since the last export to `binance_staging`
+3. `export_to_lake` sends rows staged since the last export to S3 (Athena tables in `binance_staging`)
 4. `dbt_build` builds the warehouse and marts, then runs the tests (only if the export succeeded)
 5. `finish_success` / `finish_failed` close the audit row; exactly one of them runs
 
-A dbt failure does not mark the ingest as failed: the data still landed in staging and BigQuery.
+A dbt failure does not mark the ingest as failed: the data still landed in staging and S3.
 """
 from datetime import timedelta
 
@@ -57,9 +57,9 @@ def binance_daily():
         return run_funding(audit_run_id)
 
     @task(retries=2, retry_delay=timedelta(minutes=5))
-    def export_to_bigquery(audit_run_id):
-        from src.batch_pipeline.run_batch import run_export_to_bigquery
-        return run_export_to_bigquery(audit_run_id)
+    def export_to_lake(audit_run_id):
+        from src.batch_pipeline.run_batch import run_export_to_lake
+        return run_export_to_lake(audit_run_id)
 
     @task(trigger_rule="all_success")
     def finish_success(audit_run_id):
@@ -73,12 +73,12 @@ def binance_daily():
 
     dbt_build = BashOperator(
         task_id="dbt_build",
-        bash_command=f"{DBT} build --target bigquery",
+        bash_command=f"{DBT} build --target athena",
     )
 
     audit_run_id = start_run()
     extracts = [exchange_info(audit_run_id), klines(audit_run_id), funding_rates(audit_run_id)]
-    export = export_to_bigquery(audit_run_id)
+    export = export_to_lake(audit_run_id)
 
     extracts >> export >> dbt_build
     finished = [*extracts, export]

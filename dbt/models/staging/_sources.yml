@@ -3,9 +3,9 @@ version: 2
 sources:
   - name: binance_staging
     description: >
-      Copies of the Postgres staging tables, appended by the Python export
-      (run_export_to_bigquery). Appends can repeat rows (at-least-once), so stg models dedupe.
-    schema: "{{ env_var('BQ_STAGING_DATASET', 'binance_staging') }}"
+      Athena external tables over s3://<bucket>/staging/<table>/, appended by the Python
+      export (run_export_to_lake). Appends can repeat rows (at-least-once), so stg models dedupe.
+    schema: "{{ env_var('ATHENA_STAGING_DATABASE', 'binance_staging') }}"
     loaded_at_field: staged_at
     config:
       freshness:                      # the DAG runs daily

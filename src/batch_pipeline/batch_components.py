@@ -66,12 +66,12 @@ LAKE_DIR = DATA_DIR / "lake"                             # silver: cleaned Parqu
 SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 SPARK_DRIVER_MEMORY = os.getenv("SPARK_DRIVER_MEMORY", "4g")
 
-# BigQuery export. GOOGLE_APPLICATION_CREDENTIALS (path to the service account JSON key)
-# is read by the Google libraries themselves.
-GCP_PROJECT_ID = os.getenv("GCP_PROJECT_ID")
-GCS_BUCKET = os.getenv("GCS_BUCKET")
-BQ_LOCATION = os.getenv("BQ_LOCATION", "asia-southeast1")
-BQ_STAGING_DATASET = os.getenv("BQ_STAGING_DATASET", "binance_staging")
+# Export to the AWS lake. Credentials (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+# AWS_DEFAULT_REGION) are read by boto3 itself from the environment / .env.
+S3_BUCKET = os.getenv("S3_BUCKET")
+AWS_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-southeast-1")
+ATHENA_STAGING_DATABASE = os.getenv("ATHENA_STAGING_DATABASE", "binance_staging")
+ATHENA_WORKGROUP = os.getenv("ATHENA_WORKGROUP", "primary")
 EXPORT_DIR = DATA_DIR / "export"     # Parquet is written here first, deleted after the load
 
 
@@ -1070,26 +1070,24 @@ class BinanceVisionBackfill:
 
 
 # ==================================================
-# 10. Export Layer (Postgres staging -> GCS -> BigQuery)
+# 10. Export Layer (Postgres staging -> S3 Parquet -> Athena tables)
 # ==================================================
 
-# Column kinds -> how Postgres selects them, and what they become in Parquet and BigQuery.
-# BigQuery NUMERIC has 9 decimal places. Binance sends at most 8, so round(x, 9) loses nothing.
+# Column kinds -> how Postgres selects them, and what they become in Parquet and Athena.
+# Prices go out as decimal(38,9). Binance sends at most 8 decimals, so round(x, 9) loses nothing.
 EXPORT_KINDS = {
-    #  kind       select template                     BigQuery type  mode
-    "string":    ('"{c}"',                             "STRING",    "NULLABLE"),
-    "uuid":      ('"{c}"::text',                       "STRING",    "NULLABLE"),
-    "char":      ('rtrim("{c}")',                      "STRING",    "NULLABLE"),
-    "timestamp": ('"{c}"',                             "TIMESTAMP", "NULLABLE"),
-    "numeric":   ('round("{c}", 9)::numeric(38,9)',    "NUMERIC",   "NULLABLE"),
-    "int":       ('"{c}"',                             "INT64",     "NULLABLE"),
-    "bool":      ('"{c}"',                             "BOOL",      "NULLABLE"),
-    "strings":   ('"{c}"',                             "STRING",    "REPEATED"),
+    #  kind       select template                     Athena (Glue) type
+    "string":    ('"{c}"',                             "string"),
+    "uuid":      ('"{c}"::text',                       "string"),
+    "char":      ('rtrim("{c}")',                      "string"),
+    "timestamp": ('"{c}"',                             "timestamp"),
+    "numeric":   ('round("{c}", 9)::numeric(38,9)',    "decimal(38,9)"),
+    "int":       ('"{c}"',                             "bigint"),
+    "bool":      ('"{c}"',                             "boolean"),
+    "strings":   ('"{c}"',                             "array<string>"),
 }
 
-# The BigQuery staging tables mirror Postgres staging column for column.
-# Partitioned by month: a backfill since 2017 touches ~110 partitions, far under the
-# 4,000-partitions-per-load-job limit that daily partitions would hit.
+# The Athena staging tables mirror Postgres staging column for column.
 EXPORT_TABLES = {
     "klines": {
         "source": "staging.klines",
@@ -1100,16 +1098,12 @@ EXPORT_TABLES = {
                     ("trade_count", "int"), ("taker_buy_base_volume", "numeric"),
                     ("taker_buy_quote_volume", "numeric"), ("run_id", "uuid"),
                     ("staged_at", "timestamp")],
-        "partition": "open_time",
-        "cluster": ["symbol", "interval"],
     },
     "funding_rates": {
         "source": "staging.funding_rates",
         "columns": [("symbol", "string"), ("market", "string"), ("funding_time", "timestamp"),
                     ("funding_rate", "numeric"), ("mark_price", "numeric"),
                     ("rate_type", "string"), ("run_id", "uuid"), ("staged_at", "timestamp")],
-        "partition": "funding_time",
-        "cluster": ["symbol"],
     },
     "exchange_info": {
         "source": "staging.exchange_info",
@@ -1126,62 +1120,71 @@ EXPORT_TABLES = {
                     ("is_spot_trading_allowed", "bool"), ("is_margin_trading_allowed", "bool"),
                     ("tick_size", "numeric"), ("step_size", "numeric"), ("min_notional", "numeric"),
                     ("row_hash", "char"), ("run_id", "uuid"), ("staged_at", "timestamp")],
-        "partition": None,      # tiny table, a few rows per config change
-        "cluster": ["symbol"],
     },
 }
 
 
-class BigQueryExporter:
-    """Sends rows staged since the last export to BigQuery.
+class LakeExporter:
+    """Sends rows staged since the last export to the S3 lake, queryable through Athena.
 
-    Postgres staging --(server-side cursor, chunks)--> local Parquet --> GCS --> BigQuery load job
-    (WRITE_APPEND). The watermark moves only after the load succeeds. If a crash lands between
-    the load and the watermark update, the next run sends those rows again: at-least-once,
-    and the dbt staging models dedupe on the primary key.
+    Postgres staging --(server-side cursor, chunks)--> local Parquet --> s3://<bucket>/staging/<table>/
+    Each Athena staging table is an EXTERNAL table over that S3 folder, so a new file is
+    queryable the moment it lands: no load job. The watermark moves only after every file
+    is uploaded. If a crash lands between the upload and the watermark update, the next run
+    sends those rows again: at-least-once, and the dbt staging models dedupe on the key.
     """
 
-    def __init__(self, project=GCP_PROJECT_ID, bucket=GCS_BUCKET, dataset=BQ_STAGING_DATASET,
-                 location=BQ_LOCATION, export_dir=EXPORT_DIR, chunk_rows=500_000, keep_local=False):
-        missing = [name for name, value in (("GCP_PROJECT_ID", project), ("GCS_BUCKET", bucket))
-                   if not value]
-        if missing:
-            raise ValueError(f"Set {', '.join(missing)} in .env before exporting to BigQuery")
-        from google.cloud import bigquery, storage
+    def __init__(self, bucket=S3_BUCKET, region=AWS_REGION, database=ATHENA_STAGING_DATABASE,
+                 workgroup=ATHENA_WORKGROUP, export_dir=EXPORT_DIR, chunk_rows=500_000,
+                 keep_local=False):
+        if not bucket:
+            raise ValueError("Set S3_BUCKET (and the AWS_* keys) in .env before exporting")
+        import boto3
 
-        self.bigquery = bigquery
-        self.project, self.dataset, self.location = project, dataset, location
-        self.bq = bigquery.Client(project=project, location=location)
-        self.bucket = storage.Client(project=project).bucket(bucket)
+        self.bucket, self.region, self.database, self.workgroup = bucket, region, database, workgroup
+        self.s3 = boto3.client("s3", region_name=region)
+        self.athena = boto3.client("athena", region_name=region)
+        self.results = f"s3://{bucket}/athena-results/"
         self.export_dir = Path(export_dir)
         self.chunk_rows = chunk_rows
         self.keep_local = keep_local
         self._ready = set()
         self.logger = logging.getLogger(__name__)
 
-    # ---------- BigQuery objects ----------
-    def table_id(self, table):
-        return f"{self.project}.{self.dataset}.{table}"
+    # ---------- Athena objects ----------
+    def table_location(self, table):
+        return f"s3://{self.bucket}/staging/{table}/"
 
-    def schema(self, table):
-        return [self.bigquery.SchemaField(name, EXPORT_KINDS[kind][1], mode=EXPORT_KINDS[kind][2])
-                for name, kind in EXPORT_TABLES[table]["columns"]]
+    def run_athena(self, sql, timeout=120):
+        """Run one Athena statement and wait for it. DDL like this scans no data, so it costs nothing."""
+        execution_id = self.athena.start_query_execution(
+            QueryString=sql,
+            WorkGroup=self.workgroup,
+            ResultConfiguration={"OutputLocation": self.results},
+        )["QueryExecutionId"]
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            status = self.athena.get_query_execution(QueryExecutionId=execution_id)[
+                "QueryExecution"]["Status"]
+            if status["State"] == "SUCCEEDED":
+                return execution_id
+            if status["State"] in ("FAILED", "CANCELLED"):
+                raise RuntimeError(f"Athena query failed: {status.get('StateChangeReason')}\n{sql}")
+            time.sleep(1)
+        raise TimeoutError(f"Athena query still running after {timeout}s:\n{sql}")
+
+    def create_table_sql(self, table):
+        columns = ",\n  ".join(f"`{name}` {EXPORT_KINDS[kind][1]}"
+                               for name, kind in EXPORT_TABLES[table]["columns"])
+        return (f"CREATE EXTERNAL TABLE IF NOT EXISTS `{self.database}`.`{table}` (\n  {columns}\n)\n"
+                f"STORED AS PARQUET\nLOCATION '{self.table_location(table)}'")
 
     def ensure_table(self, table):
-        """Create the dataset and table on first use (no-op when they already exist)."""
+        """Create the Glue database and the external table on first use (no-op when they exist)."""
         if table in self._ready:
             return
-        bigquery, spec = self.bigquery, EXPORT_TABLES[table]
-        dataset = bigquery.Dataset(f"{self.project}.{self.dataset}")
-        dataset.location = self.location
-        self.bq.create_dataset(dataset, exists_ok=True)
-
-        bq_table = bigquery.Table(self.table_id(table), schema=self.schema(table))
-        if spec["partition"]:
-            bq_table.time_partitioning = bigquery.TimePartitioning(
-                type_=bigquery.TimePartitioningType.MONTH, field=spec["partition"])
-        bq_table.clustering_fields = spec["cluster"]
-        self.bq.create_table(bq_table, exists_ok=True)
+        self.run_athena(f"CREATE DATABASE IF NOT EXISTS `{self.database}`")
+        self.run_athena(self.create_table_sql(table))
         self._ready.add(table)
 
     # ---------- watermarks ----------
@@ -1250,56 +1253,41 @@ class BigQueryExporter:
                     if not rows:
                         break
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    path = out_dir / f"part-{len(paths):05d}.parquet"
-                    pq.write_table(self._to_arrow(rows, spec["columns"]), path, compression="snappy")
+                    path = out_dir / f"{export_id}-part-{len(paths):05d}.parquet"
+                    # Spark-compatible INT96-free Parquet with microsecond timestamps, which Athena reads
+                    pq.write_table(self._to_arrow(rows, spec["columns"]), path,
+                                   compression="snappy", coerce_timestamps="us")
                     paths.append(path)
                     total += len(rows)
                     self.logger.info(f"Export {table}: {total} rows written to Parquet")
         return paths, total, cutoff
 
-    def upload(self, table, export_id, paths):
-        """Local Parquet -> gs://<bucket>/staging/<table>/dt=<today>/<export_id>/part-*.parquet"""
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        prefix = f"staging/{table}/dt={day}/{export_id}/"
-        for path in paths:
-            self.bucket.blob(prefix + path.name).upload_from_filename(str(path))
-        return f"gs://{self.bucket.name}/{prefix}*.parquet"
+    def upload(self, table, paths):
+        """Local Parquet -> s3://<bucket>/staging/<table>/<export_id>-part-*.parquet
 
-    def load(self, table, uri):
-        bigquery = self.bigquery
-        parquet_options = bigquery.ParquetOptions()
-        parquet_options.enable_list_inference = True      # Parquet lists -> ARRAY<STRING>
-        job_config = bigquery.LoadJobConfig(
-            source_format=bigquery.SourceFormat.PARQUET,
-            write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
-            schema=self.schema(table),
-            decimal_target_types=[bigquery.DecimalTargetType.NUMERIC,
-                                  bigquery.DecimalTargetType.BIGNUMERIC],
-        )
-        job_config.parquet_options = parquet_options
-        job = self.bq.load_table_from_uri(uri, self.table_id(table), job_config=job_config,
-                                          job_id_prefix=f"binance_{table}_")
-        job.result()   # waits; raises if BigQuery rejected the load
-        return job.output_rows
+        Flat file names (no sub-folders) so the external table reads every file, and a unique
+        export_id per attempt so a retry never overwrites or doubles an earlier attempt's file.
+        """
+        keys = []
+        for path in paths:
+            key = f"staging/{table}/{path.name}"
+            self.s3.upload_file(str(path), self.bucket, key)
+            keys.append(key)
+        return keys
 
     def export_table(self, table, run_id):
-        # One folder per export ATTEMPT, not per run: a retry inside the same run must never
-        # pick up an earlier attempt's files through the load job's wildcard
-        export_id = f"run_id={run_id}/at={datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}"
+        export_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}-{str(run_id)[:8]}"
         watermark = self.get_watermark(table)
         paths, rows, cutoff = self.write_parquet(table, export_id, watermark)
         if not rows:
             self.logger.info(f"Export {table}: nothing new since {watermark}")
             return 0
         self.ensure_table(table)
-        uri = self.upload(table, export_id, paths)
-        loaded = self.load(table, uri)
-        if loaded != rows:
-            raise RuntimeError(f"Export {table}: wrote {rows} rows but BigQuery loaded {loaded}")
-        self.set_watermark(table, cutoff, run_id, rows)   # only after BigQuery confirmed the load
+        keys = self.upload(table, paths)
+        self.set_watermark(table, cutoff, run_id, rows)   # only after every file is in S3
         if not self.keep_local:
-            shutil.rmtree(paths[0].parent.parent, ignore_errors=True)
-        self.logger.info(f"Export {table}: {rows} rows loaded into {self.table_id(table)}")
+            shutil.rmtree(paths[0].parent, ignore_errors=True)
+        self.logger.info(f"Export {table}: {rows} rows in {len(keys)} file(s) at {self.table_location(table)}")
         return rows
 
     def export_all(self, run_id, tables=None):

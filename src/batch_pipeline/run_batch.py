@@ -4,10 +4,10 @@ Daily (incremental):  python -m src.batch_pipeline.run_batch
 Backfill (history):   python -m src.batch_pipeline.run_batch backfill
                       python -m src.batch_pipeline.run_batch backfill --symbols BTCUSDT ETHUSDT --months 3
 Export only:          python -m src.batch_pipeline.run_batch export
-No BigQuery yet:      add --skip-export to daily or backfill
+No AWS yet:           add --skip-export to daily or backfill
 
 Each run_* task takes a run_id, so Airflow can run them as separate tasks:
-    start_run -> [run_exchange_info, run_klines, run_funding] -> run_export_to_bigquery -> finish_run
+    start_run -> [run_exchange_info, run_klines, run_funding] -> run_export_to_lake -> finish_run
 The Airflow DAGs in airflow/dags/ do exactly that.
 """
 import argparse
@@ -21,11 +21,11 @@ from src.batch_pipeline.batch_components import (
     SPARK_BACKFILL_MONTHS,
     SPOT_TO_FUTURES,
     SYMBOLS,
-    BigQueryExporter,
     BinanceExtractor,
     BinanceVisionBackfill,
     DataTransformer,
     DataValidator,
+    LakeExporter,
     PipelineAudit,
     PostgreSQLLoader,
     current_month_start_ms,
@@ -164,14 +164,14 @@ def run_spark_backfill(run_id, symbols=None, months_by_interval=None):
     return counts
 
 
-def run_export_to_bigquery(run_id, tables=None):
-    """Postgres staging -> GCS -> BigQuery, only rows staged since the last export."""
-    counts, failed = BigQueryExporter().export_all(run_id, tables)
+def run_export_to_lake(run_id, tables=None):
+    """Postgres staging -> S3 Parquet (Athena tables), only rows staged since the last export."""
+    counts, failed = LakeExporter().export_all(run_id, tables)
     summary = ", ".join(f"{table}={rows}" for table, rows in counts.items())
-    audit.add_note(run_id, f"exported to BigQuery: {summary}" if summary else None)
+    audit.add_note(run_id, f"exported to S3: {summary}" if summary else None)
     if failed:
         # Raise, so Airflow marks the task failed and dbt does not run on half an export
-        raise RuntimeError(f"BigQuery export failed for: {', '.join(f['table'] for f in failed)}")
+        raise RuntimeError(f"S3 export failed for: {', '.join(f['table'] for f in failed)}")
     logger.info(f"export: {counts}")
     return counts
 
@@ -205,7 +205,7 @@ def run_batch(symbols=None, export=True):
         ("funding_rates", lambda rid: run_funding(rid, futures)),
     ]
     if export:
-        tasks.append(("export_to_bigquery", run_export_to_bigquery))
+        tasks.append(("export_to_lake", run_export_to_lake))
     return _run_tasks("binance_batch", tasks)
 
 
@@ -242,7 +242,7 @@ def run_backfill(symbols=None, months_by_interval=None, skip_spark=False, export
     2. REST gap fill: 1m/30m/1h from the 1st of this month to now (bulk files stop there)
     3. REST full history: 1d/1w/1M since 2017 (small, a few pages each)
     4. REST funding since Sep 2019
-    5. Export everything new to BigQuery (same path as the daily run)
+    5. Export everything new to S3 (same path as the daily run)
     """
     plan = backfill_plan(symbols, months_by_interval)
     tasks = [("exchange_info", lambda rid: run_exchange_info(rid, plan["symbols"]))]
@@ -256,7 +256,7 @@ def run_backfill(symbols=None, months_by_interval=None, skip_spark=False, export
                                                   start_times=plan["funding_starts"])),
     ]
     if export:
-        tasks.append(("export_to_bigquery", run_export_to_bigquery))
+        tasks.append(("export_to_lake", run_export_to_lake))
     return _run_tasks("binance_backfill", tasks)
 
 
@@ -275,11 +275,11 @@ def main():
     parser.add_argument("--skip-spark", action="store_true",
                         help="backfill only: REST parts only (gap fill, 1d/1w/1M, funding)")
     parser.add_argument("--skip-export", action="store_true",
-                        help="daily/backfill: stop at Postgres staging, no BigQuery")
+                        help="daily/backfill: stop at Postgres staging, no S3")
     args = parser.parse_args()
 
     if args.mode == "export":
-        _run_tasks("binance_export", [("export_to_bigquery", run_export_to_bigquery)])
+        _run_tasks("binance_export", [("export_to_lake", run_export_to_lake)])
         return
     if args.mode == "daily":
         run_batch(args.symbols, export=not args.skip_export)

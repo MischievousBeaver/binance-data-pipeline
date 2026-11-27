@@ -5,7 +5,7 @@ Manual trigger only. Loads history, then the daily DAG keeps it current.
 Trigger with a config to narrow it, e.g. `{"symbols": ["BTCUSDT"], "months": 1}`.
 
 Steps run one after another (Spark and the REST pages are memory and rate-limit heavy):
-exchange_info -> spark_klines -> rest_klines -> funding_rates -> export_to_bigquery -> dbt_build
+exchange_info -> spark_klines -> rest_klines -> funding_rates -> export_to_lake -> dbt_build
 """
 from datetime import timedelta
 
@@ -79,9 +79,9 @@ def binance_backfill():
         return run_funding(audit_run_id, plan["futures"], start_times=plan["funding_starts"])
 
     @task
-    def export_to_bigquery(audit_run_id):
-        from src.batch_pipeline.run_batch import run_export_to_bigquery
-        return run_export_to_bigquery(audit_run_id)
+    def export_to_lake(audit_run_id):
+        from src.batch_pipeline.run_batch import run_export_to_lake
+        return run_export_to_lake(audit_run_id)
 
     @task(trigger_rule="all_success")
     def finish_success(audit_run_id):
@@ -93,11 +93,11 @@ def binance_backfill():
         from src.batch_pipeline.run_batch import finish_run
         finish_run(audit_run_id, "failed", "an Airflow task failed, see its log")
 
-    dbt_build = BashOperator(task_id="dbt_build", bash_command=f"{DBT} build --target bigquery")
+    dbt_build = BashOperator(task_id="dbt_build", bash_command=f"{DBT} build --target athena")
 
     audit_run_id = start_run()
     steps = [exchange_info(audit_run_id), spark_klines(audit_run_id), rest_klines(audit_run_id),
-             funding_rates(audit_run_id), export_to_bigquery(audit_run_id)]
+             funding_rates(audit_run_id), export_to_lake(audit_run_id)]
     for upstream, downstream in zip(steps, steps[1:]):
         upstream >> downstream
     steps[-1] >> dbt_build
